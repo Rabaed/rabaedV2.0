@@ -21,6 +21,10 @@ A Member whom the Authorized Person allows to create Projects on the Company's b
 A person who signs in to Rabaed. A Member belongs to exactly one Company and keeps a Signature in their profile. Their email address is theirs alone on the Instance: a person already a Member of one Company can't also become a Member of another. A deactivated Member whom their Company invites again is reactivated, keeping their Signature and records.
 _Avoid_: User, employee, staff
 
+**Claude Connection**:
+A Member's permission for Claude to read Rabaed as them: across all their Projects, never more than they can see themselves, and never changing anything. Each Member makes and ends their own.
+_Avoid_: Claude account (that is the Member's own, with Anthropic)
+
 ### Projects
 
 **Project**:
