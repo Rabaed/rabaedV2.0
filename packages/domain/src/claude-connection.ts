@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { bilingualText } from "./company.ts";
 
-// What the Allow page needs to let a Member allow or refuse Claude (RP-1331; ADR 0032). Claude
-// opens the page with a pending request in the address's fragment (`#request=…`), and the page
-// sends it in a body, so no log holds it.
+// What the Allow page needs to let a Member allow or refuse Claude (RP-1331; ADR 0032). The
+// api's /oauth/authorize, where Claude sends the browser, leads to the page with a pending request
+// in the address's fragment (`#request=…`), and the page sends it in a body, so no log holds it.
+// Each route answers 404 `claude_connection_off` while the setting is off, and 400
+// `invalid_claude_request` for a request that can no longer be answered.
 
 const secret = z.string().min(1).max(200);
 

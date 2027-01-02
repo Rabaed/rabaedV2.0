@@ -76,7 +76,7 @@ create table claude_token (
 );
 create index claude_token_connection_id_idx on claude_token (connection_id);
 
--- One row per public call that writes, for the window only: the SHA-256 of the visitor's address,
+-- One row per registration and per request, for the window only: the SHA-256 of the visitor's address,
 -- never the address (as password_reset_attempt, RP-1058).
 create table claude_visitor_attempt (
   kind text not null check (kind in ('register', 'authorize')),
@@ -123,6 +123,7 @@ create function app.register_claude_client(
     declare
       v_at timestamptz := greatest(p_now, now());
       v_client_id uuid;
+      v_unused uuid[];
     begin
       if not app.take_claude_attempt('register', p_visitor_sha256, v_at, p_per_visitor, p_window) then
         return null;
@@ -130,13 +131,17 @@ create function app.register_claude_client(
       delete from claude_authorization a where a.id in (
         select old.id from claude_authorization old where old.expires_at <= v_at - p_unused_for for update skip locked
       );
-      delete from claude_client c where c.id in (
+      -- Locked, then looked at again: a request committed just before the lock keeps its client.
+      v_unused := array(
         select old.id from claude_client old
         where old.registered_at <= v_at - p_unused_for
           and not exists (select 1 from claude_authorization a where a.client_id = old.id)
           and not exists (select 1 from claude_connection cc where cc.client_id = old.id)
         for update skip locked
       );
+      delete from claude_client c
+      where c.id = any (v_unused)
+        and not exists (select 1 from claude_authorization a where a.client_id = c.id);
       insert into claude_client (registered_at) values (v_at) returning id into v_client_id;
       return v_client_id;
     end
@@ -146,28 +151,35 @@ create function app.is_claude_client(p_client_id uuid) returns boolean
   language plpgsql stable security definer
   set search_path = pg_catalog, public
   as $$
+    #variable_conflict use_column
     begin
       return exists (select 1 from claude_client c where c.id = p_client_id);
     end
   $$;
 
--- Keeps a registered client's request until a Member answers it. False past the visitor's limit.
+-- Keeps a registered client's request until a Member answers it: 'requested', or 'unknown_client',
+-- or 'too_many_attempts' past the visitor's limit.
 create function app.request_claude_connection(
   p_client_id uuid, p_request_hash bytea, p_code_challenge text, p_state text, p_resource text,
   p_visitor_sha256 bytea, p_now timestamptz, p_ttl interval, p_per_visitor integer, p_window interval
-) returns boolean
+) returns text
   language plpgsql volatile security definer
   set search_path = pg_catalog, public
   as $$
     declare
       v_at timestamptz := greatest(p_now, now());
     begin
+      -- Kept from deletion until the request is in.
+      perform 1 from claude_client c where c.id = p_client_id for key share;
+      if not found then
+        return 'unknown_client';
+      end if;
       if not app.take_claude_attempt('authorize', p_visitor_sha256, v_at, p_per_visitor, p_window) then
-        return false;
+        return 'too_many_attempts';
       end if;
       insert into claude_authorization (client_id, request_hash, code_challenge, state, resource, expires_at)
       values (p_client_id, p_request_hash, p_code_challenge, p_state, p_resource, v_at + p_ttl);
-      return true;
+      return 'requested';
     end
   $$;
 

@@ -35,9 +35,14 @@ async function request() {
   const client = (await register())!;
   const requestHash = hash();
   const challenge = createHash("sha256").update(randomUUID()).digest("base64url");
-  await sql`select app.request_claude_connection(${client}::uuid, ${requestHash}, ${challenge}, 'state', ${RESOURCE}, ${hash()}, now(), interval '15 minutes', 5, interval '1 hour')`.execute(app);
+  expect(await ask(app, client, requestHash, challenge)).toBe("requested");
   return { client, requestHash, challenge };
 }
+
+const ask = (by: Db, client: string, requestHash = hash(), challenge = "c".repeat(43), at = new Date()) =>
+  sql<{ outcome: string }>`select app.request_claude_connection(${client}::uuid, ${requestHash}, ${challenge}, 'state', ${RESOURCE}, ${hash()}, ${at}, interval '15 minutes', 5, interval '1 hour') as outcome`
+    .execute(by)
+    .then((r) => r.rows[0]!.outcome);
 
 const open = (by: Db, requestHash: Buffer, confirmation: Buffer) =>
   sql<{ ok: boolean }>`select app.open_claude_request(${requestHash}, ${confirmation}, now()) as ok`.execute(by).then((r) => r.rows[0]!.ok);
@@ -104,9 +109,35 @@ describe("a Member whose Company is suspended", () => {
     await withMember(app, mine, (trx) => allow(trx, requestHash, confirmation, code));
     expect(await exchange(client, code, challenge, access)).toBe("issued");
     expect(await principal(access)).toEqual([mine]);
+    const waiting = await request();
+    const shown = hash();
+    expect(await withMember(app, mine, (trx) => open(trx, waiting.requestHash, shown))).toBe(true);
     await migrator.query("update company set status = 'suspended' where id = (select company_id from member where id = $1)", [mine]);
     expect(await principal(access)).toEqual([]);
-    expect(await withMember(app, mine, async (trx) => open(trx, (await request()).requestHash, hash()))).toBe(false);
+    expect(await withMember(app, mine, (trx) => allow(trx, waiting.requestHash, shown, hash()))).toEqual([]);
+    expect(await withMember(app, mine, (trx) => open(trx, waiting.requestHash, hash()))).toBe(false);
+  });
+});
+
+describe("deleting unused registrations", () => {
+  const exists = async (client: string) => (await migrator.query("select 1 from claude_client where id = $1", [client])).rows.length === 1;
+  /** A registration two days old. */
+  const old = () => one("insert into claude_client (registered_at) values (now() - interval '2 days') returning id", []);
+
+  it("leaves one whose request is being made at that moment, and deletes one with none", async () => {
+    const [asking, unused] = [await old(), await old()];
+    await app.transaction().execute(async (trx) => {
+      expect(await ask(trx, asking)).toBe("requested");
+      // Another Claude registers while that request isn't committed yet.
+      await register();
+    });
+    expect([await exists(asking), await exists(unused)]).toEqual([true, false]);
+    expect(await register()).not.toBeNull();
+    expect(await exists(asking)).toBe(true);
+  });
+
+  it("answers a request of one just deleted as an unknown client, not an error", async () => {
+    expect(await ask(app, randomUUID())).toBe("unknown_client");
   });
 });
 

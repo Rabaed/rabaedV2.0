@@ -20,7 +20,7 @@ const pkce = z.object({ code_challenge: codeChallenge, code_challenge_method: z.
 const registration = z.object({ redirect_uris: z.array(z.literal(CLAUDE_CALLBACK)).min(1) });
 
 const secret = z.string().min(1).max(200);
-const codeGrant = z.object({ client_id: z.string(), code: secret, code_verifier: codeVerifier, redirect_uri: z.string(), resource: z.string().optional() });
+const codeGrant = z.object({ client_id: z.string(), code: secret, code_verifier: codeVerifier, redirect_uri: z.string().optional(), resource: z.string().optional() });
 const refreshGrant = z.object({ client_id: z.string(), refresh_token: secret, resource: z.string().optional() });
 
 /** Whether `resource` is the MCP address, as URLs compare (an upper-case host is the same one). */
@@ -36,7 +36,6 @@ function callbackWith(params: Record<string, string | null | undefined>): string
 
 /** An OAuth refusal: `{ error }`, in the words of RFC 6749, 7591 and 8707. */
 const refusal = (error: string, status = 400) => new HttpError(status, error);
-const tooManyAttempts = () => new HttpError(429, "too_many_attempts");
 
 /** A form body; a field given twice is refused (RFC 6749, 3.2). */
 function formFields(body: string): Record<string, string> {
@@ -57,7 +56,8 @@ export const claudeSignInRoutes =
       if (!ctx.config.claudeConnection) throw new HttpError(404, "claude_connection_off");
       return ctx.config.claudeConnection;
     };
-    // Off, no route here answers anything else: refused before a body is parsed.
+    // Off, no route here does anything: refused before a body is parsed (after the api's own 401 on
+    // the routes that need a Member).
     app.addHook("onRequest", async (_request, reply) => {
       settings();
       reply.header("cache-control", "no-store");
@@ -94,7 +94,7 @@ export const claudeSignInRoutes =
     app.post("/oauth/register", { config: { public: true } }, async (request, reply) => {
       if (!registration.safeParse(request.body).success) throw refusal("invalid_redirect_uri");
       const clientId = await registerClient(ctx.db, visitor(request), ctx.now());
-      if (!clientId) throw tooManyAttempts();
+      if (!clientId) throw refusal("too_many_attempts", 429);
       return reply.code(201).send({
         client_id: clientId,
         redirect_uris: [CLAUDE_CALLBACK],
@@ -106,8 +106,9 @@ export const claudeSignInRoutes =
 
     // Claude sends the Member's browser here. An unknown client or another callback goes to the
     // Allow page with no request, which says it is no longer valid: the browser is never sent to an
-    // address that isn't Claude's. Anything else wrong goes back to Claude with the reason.
-    app.get("/oauth/authorize", { config: { public: true } }, async (request, reply) => {
+    // address that isn't Claude's. Anything else wrong goes back to Claude with the reason. No HEAD:
+    // it would keep a request nobody reads.
+    app.get("/oauth/authorize", { config: { public: true }, exposeHeadRoute: false }, async (request, reply) => {
       const { allowPageUrl, mcpUrl } = settings();
       const query = request.query as Record<string, unknown>;
       const clientId = query.client_id;
@@ -121,10 +122,10 @@ export const claudeSignInRoutes =
       if (!asked.success) return backWith("invalid_request");
 
       const { code_challenge, state } = asked.data;
-      const pending = await requestConnection(ctx.db, { clientId, codeChallenge: code_challenge, state, mcpUrl }, visitor(request), ctx.now());
-      if (!pending) throw tooManyAttempts();
+      const kept = await requestConnection(ctx.db, { clientId, codeChallenge: code_challenge, state, mcpUrl }, visitor(request), ctx.now());
+      if ("refused" in kept) return kept.refused === "unknown_client" ? reply.redirect(allowPageUrl, 303) : backWith("temporarily_unavailable");
       // In the fragment, as an invitation's token is: no server logs it.
-      return reply.redirect(`${allowPageUrl}#request=${pending}`, 303);
+      return reply.redirect(`${allowPageUrl}#request=${kept.request}`, 303);
     });
 
     // What the Allow page needs. The Member's session is a SameSite=Lax cookie, the body is JSON
@@ -161,7 +162,8 @@ export const claudeSignInRoutes =
         let tokens: ClaudeTokens | TokenRefusal;
         if (fields.grant_type === "authorization_code") {
           const { client_id: clientId, code, code_verifier: verifier, redirect_uri } = read(codeGrant);
-          if (redirect_uri !== CLAUDE_CALLBACK) throw refusal("invalid_grant");
+          // OAuth 2.1 no longer sends it here; OAuth 2.0 does, and then it must be the one callback.
+          if (redirect_uri !== undefined && redirect_uri !== CLAUDE_CALLBACK) throw refusal("invalid_grant");
           tokens = await exchangeCode(ctx.db, { clientId, code, verifier, mcpUrl }, ctx.now());
         } else if (fields.grant_type === "refresh_token") {
           const { client_id: clientId, refresh_token: refreshToken } = read(refreshGrant);

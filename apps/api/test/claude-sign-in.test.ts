@@ -179,6 +179,13 @@ describe("a request Rabaed can't accept", () => {
   });
 });
 
+describe("a HEAD of the request's address", () => {
+  it("is no request: it would leave one waiting and spend the visitor's limit", async () => {
+    const res = await api.anonymous().request("HEAD", "/oauth/authorize");
+    expect(res.statusCode).toBe(404);
+  });
+});
+
 describe("who can answer a request", () => {
   it("is nobody signed out", async () => {
     const { request } = await claude(api).ask();
@@ -256,6 +263,12 @@ describe("a code", () => {
     refusedWith(await app.exchange("not-a-client", code, verifier), "invalid_client", 401);
     refusedWith(await app.exchange(client, "made-up", verifier), "invalid_grant");
     expect(await readsAs(pairOf(await app.exchange(client, code, verifier)).access_token)).toBe(id);
+  });
+
+  it("needs no callback named again (OAuth 2.1): there is only one", async () => {
+    const app = claude(api);
+    const { client, code, verifier } = await app.allowedBy((await aMember()).caller);
+    expect((await app.exchange(client, code, verifier, { redirect_uri: undefined })).statusCode).toBe(200);
   });
 
   it("expires after 5 minutes", async () => {
@@ -384,7 +397,9 @@ describe("registrations", () => {
     const app = claude(api);
     const client = await app.clientId();
     for (let i = 0; i < 60; i++) pendingRequestOf(await app.authorize(client, pkce().challenge));
-    refusedWith(await app.authorize(client, pkce().challenge), "too_many_attempts", 429);
+    // Back to Claude, which shows it failed, rather than an error page of the api's.
+    const over = await app.authorize(client, pkce().challenge);
+    expect([over.statusCode, over.headers.location]).toEqual([303, `${CLAUDE_CALLBACK}?error=temporarily_unavailable&state=claude-state`]);
   });
 
   it("are deleted a day later when they led to no connection; one with a connection stays", async () => {
@@ -405,6 +420,7 @@ describe("with the setting off", () => {
     const app = claude(api);
     const { client, tokens } = await app.connectedBy(caller);
     const pending = await app.ask();
+    const allowed = await app.allowedBy(caller);
     const off = await createTestApi();
     try {
       const member = off.anonymous();
@@ -418,12 +434,21 @@ describe("with the setting off", () => {
         await refusing.register(),
         await refusing.authorize(client, pkce().challenge),
         await refusing.refresh(client, tokens.refresh_token),
+        await refusing.exchange(allowed.client, allowed.code, allowed.verifier),
+        await member.postRaw("/oauth/register", '{"not json', "application/json"),
+        await member.postRaw("/oauth/token", "<junk/>", "application/xml"),
+        await member.postRaw("/v1/claude-connection/allow", '{"not json', "application/json"),
         await member.post("/v1/claude-connection/request", { request: pending.request }),
         await member.post("/v1/claude-connection/allow", { request: pending.request, confirmation: "x" }),
         await member.post("/v1/claude-connection/refuse", { request: pending.request, confirmation: "x" }),
       ]) {
         refusedWith(res, "claude_connection_off", 404);
       }
+      for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/authorize"]) {
+        expect((await member.request("HEAD", path)).statusCode, path).toBe(404);
+      }
+      // Signed out, the Allow page's routes ask for a sign-in first, as every route does.
+      refusedWith(await off.anonymous().post("/v1/claude-connection/request", { request: pending.request }), "not_signed_in", 401);
     } finally {
       await off.close();
     }
@@ -460,8 +485,14 @@ describe("the api's log", () => {
       const tokens = pairOf(await app.exchange(client, code, verifier));
       const next = pairOf(await app.refresh(client, tokens.refresh_token));
       refusedWith(await app.exchange(client, code, verifier), "invalid_grant");
-      // A failure's own log line: the database refuses a NUL, inside a state that would be quoted.
-      await app.authorize(client, pkce().challenge, { state: "claude-state\u0000" });
+      // A failure's own log line: PostgreSQL's detail quotes the row it refused, state and all.
+      await sql`alter table claude_authorization add constraint test_refuses check (state <> 'claude-state-refused') not valid`.execute(migrator);
+      try {
+        expect((await app.authorize(client, pkce().challenge, { state: "claude-state-refused" })).statusCode).toBe(500);
+      } finally {
+        await sql`alter table claude_authorization drop constraint test_refuses`.execute(migrator);
+      }
+      expect(lines.join("")).toContain("database error 23514");
       const log = lines.join("");
       for (const path of ["/oauth/register", "/oauth/authorize", "/oauth/token", "/v1/claude-connection/allow"]) expect(log).toContain(path);
       for (const secret of [request, confirmation, code, verifier, "claude-state", ...[tokens, next].flatMap((t) => [t.access_token, t.refresh_token])]) {

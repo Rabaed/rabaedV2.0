@@ -24,23 +24,24 @@ export async function isClient(db: Db, clientId: string): Promise<boolean> {
   return rows[0]!.known;
 }
 
-/** Keeps a request of a registered client: what the Allow page opens it with, or null past the visitor's limit. */
+/** Keeps a request of a registered client: what the Allow page opens it with, or why it was not kept. */
 export async function requestConnection(
   db: Db,
   asked: { clientId: string; codeChallenge: string; state: string | undefined; mcpUrl: string },
   visitorSha256: Buffer,
   now: Date,
-): Promise<string | null> {
-  const { token, hash } = newToken();
+): Promise<{ request: string } | { refused: "unknown_client" | "too_many_attempts" }> {
+  const { token: request, hash } = newToken();
   const { requestMinutes, requestsPerVisitor, windowMinutes } = CLAUDE_SIGN_IN;
-  const { rows } = await sql<{ kept: boolean }>`
+  const { rows } = await sql<{ outcome: "requested" | "unknown_client" | "too_many_attempts" }>`
     select app.request_claude_connection(
       ${asked.clientId}::uuid, ${hash}, ${asked.codeChallenge}, ${asked.state ?? null}, ${asked.mcpUrl},
       ${visitorSha256}, ${now}, make_interval(mins => ${requestMinutes}::integer),
       ${requestsPerVisitor}::integer, make_interval(mins => ${windowMinutes}::integer)
-    ) as kept
+    ) as outcome
   `.execute(db);
-  return rows[0]!.kept ? token : null;
+  const { outcome } = rows[0]!;
+  return outcome === "requested" ? { request } : { refused: outcome };
 }
 
 /** The Member opens a request: who would be connected, or null when it can no longer be answered. */
