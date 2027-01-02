@@ -4,13 +4,16 @@
 // body still get 401, not 400, 415 or 413) and before the query and path params are
 // validated (so a stranger never learns a route's schema). An unknown url stays 404.
 // The test lists the routes from the app itself, so a new route is covered the day it
-// is added; one meant to be public goes in `PUBLIC` with its reason.
+// is added; one meant to be public goes in `PUBLIC` with its reason. Claude's access token is
+// no session: the same walk, with a working one, gets the same 401 (RP-1331, ADR 0032).
 import { createDb } from "@rabaed/db";
 import { testDatabaseUrls } from "@rabaed/db/test-support";
 import type { RouteOptions } from "fastify";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp, SESSION_COOKIE } from "../src/app.ts";
-import { testConfig } from "./support/harness.ts";
+import { resolveClaudeToken } from "../src/claude/tokens.ts";
+import { claude, claudeConfig, MCP_URL } from "./support/claude.ts";
+import { createTestApi } from "./support/harness.ts";
 
 /** The routes anyone may call, by "METHOD /url", each with why. HEAD follows its GET. */
 const PUBLIC: Record<string, string> = {
@@ -26,13 +29,20 @@ const PUBLIC: Record<string, string> = {
     "anyone holding a Documental Record checks it by its QR's link (RP-157); it shows only what the record's first page prints",
   "POST /v1/verification/code":
     "anyone holding a Documental Record checks it by its Verification Code with its Document Number, limited per visitor (RP-157)",
+  "GET /.well-known/oauth-protected-resource/mcp": "Claude reads where to sign in before it has a token (RFC 9728, RP-1331); it names only Rabaed's own addresses",
+  "GET /.well-known/oauth-protected-resource": "the same document, at the other address Claude looks for it (RP-1331)",
+  "GET /.well-known/oauth-authorization-server": "Claude reads how to sign in before it has a token (RFC 8414, RP-1331); it names only Rabaed's own addresses",
+  "POST /oauth/register": "Claude registers before any Member is known (RFC 7591, RP-1331); for Claude's callback only, limited per visitor, and nothing it sends is kept",
+  "GET /oauth/authorize":
+    "the Member's browser arrives from Claude, on the api's address, which has no session (RP-1331); it only leads to web's Allow page, where the Member signs in, or back to Claude's callback; limited per visitor",
+  "POST /oauth/token": "Claude exchanges a code or refresh token, which is the credential (RP-1331)",
 };
 
 const db = createDb(testDatabaseUrls().app, { max: 2 });
 const routes: { method: string; url: string; isPublic: boolean }[] = [];
 const app = await buildApp({
   db,
-  config: testConfig,
+  config: claudeConfig,
   logger: false,
   onRoute: (route: RouteOptions) => {
     for (const method of [route.method].flat()) {
@@ -64,11 +74,11 @@ const junkBodies = [
 ];
 
 /** Each guarded route called with junk; returns "METHOD url -> status body" for every answer that isn't the 401. */
-async function refusals(cookies: Record<string, string>): Promise<string[]> {
+async function refusals(cookies: Record<string, string>, headers: Record<string, string> = {}): Promise<string[]> {
   const wrong: string[] = [];
   for (const { method, url } of guarded) {
-    for (const body of method === "GET" || method === "HEAD" ? [{}] : junkBodies) {
-      const res = await app.inject({ method: method as "GET", url: junkUrl(url), cookies, ...body });
+    for (const body of method === "GET" || method === "HEAD" ? [{ headers: {} }] : junkBodies) {
+      const res = await app.inject({ method: method as "GET", url: junkUrl(url), cookies, ...body, headers: { ...headers, ...body.headers } });
       const expected = method === "HEAD" ? "" : JSON.stringify({ error: "not_signed_in" });
       if (res.statusCode !== 401 || res.body !== expected) wrong.push(`${method} ${url} ${JSON.stringify(body)} -> ${res.statusCode} ${res.body.slice(0, 120)}`);
     }
@@ -111,5 +121,19 @@ describe("a caller who isn't signed in", () => {
 
   it("gets the same 401 with a session cookie that isn't a session", async () => {
     expect(await refusals({ [SESSION_COOKIE]: "not-a-session-token" })).toEqual([]);
+  });
+
+  it("gets the same 401 with Claude's working access token, as a bearer or in the session's cookie (RP-1331)", async () => {
+    const api = await createTestApi({ config: claudeConfig });
+    try {
+      const { caller } = await api.authorizedPerson();
+      const { access_token: token } = (await claude(api).connectedBy(caller)).tokens;
+      expect(await refusals({}, { authorization: `Bearer ${token}` })).toEqual([]);
+      expect(await refusals({ [SESSION_COOKIE]: token })).toEqual([]);
+      // It was working all along.
+      expect(await resolveClaudeToken(db, token, MCP_URL, new Date())).not.toBeNull();
+    } finally {
+      await api.close();
+    }
   });
 });
