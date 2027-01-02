@@ -75,16 +75,16 @@ describe("a request", () => {
     // No acting Member: nothing to open or answer as.
     expect(await open(app, requestHash, confirmation)).toBe(false);
     expect(await withMember(app, mine, (trx) => open(trx, requestHash, confirmation))).toBe(true);
-    expect(await allow(app, requestHash, confirmation, code)).toEqual([]);
-    expect(await withMember(app, other, (trx) => allow(trx, requestHash, confirmation, code))).toEqual([]);
-    expect(await withMember(app, mine, (trx) => allow(trx, requestHash, hash(), code))).toEqual([]);
+    expect(await allow(app, requestHash, confirmation, code)).toEqual([]); // not hidden-from: a refused answer; the same request is allowed below
+    expect(await withMember(app, other, (trx) => allow(trx, requestHash, confirmation, code))).toEqual([]); // not hidden-from: a refused answer; the same request is allowed below
+    expect(await withMember(app, mine, (trx) => allow(trx, requestHash, hash(), code))).toEqual([]); // not hidden-from: a refused answer; the same request is allowed below
     expect(await withMember(app, mine, (trx) => allow(trx, requestHash, confirmation, code))).toEqual([{ state: "state" }]);
 
     expect(await exchange((await register())!, code, challenge, hash())).toBe("invalid_grant");
     expect(await exchange(client, code, challenge, access)).toBe("issued");
     expect(await principal(access)).toEqual([mine]);
-    expect(await principal(access, "https://other.example/mcp")).toEqual([]);
-    expect(await principal(hash())).toEqual([]);
+    expect(await principal(access, "https://other.example/mcp")).toEqual([]); // not hidden-from: a token refused for another address; the line above reads it
+    expect(await principal(hash())).toEqual([]); // not hidden-from: a token never issued
   });
 
   it("gives one connection when its code is exchanged twice at once, and that one ends", async () => {
@@ -113,8 +113,8 @@ describe("a Member whose Company is suspended", () => {
     const shown = hash();
     expect(await withMember(app, mine, (trx) => open(trx, waiting.requestHash, shown))).toBe(true);
     await migrator.query("update company set status = 'suspended' where id = (select company_id from member where id = $1)", [mine]);
-    expect(await principal(access)).toEqual([]);
-    expect(await withMember(app, mine, (trx) => allow(trx, waiting.requestHash, shown, hash()))).toEqual([]);
+    expect(await principal(access)).toEqual([]); // not hidden-from: a token refused once its Company is suspended; read above before that
+    expect(await withMember(app, mine, (trx) => allow(trx, waiting.requestHash, shown, hash()))).toEqual([]); // not hidden-from: a refused answer; the request was opened above before the suspension
     expect(await withMember(app, mine, (trx) => open(trx, waiting.requestHash, hash()))).toBe(false);
   });
 });
@@ -145,7 +145,7 @@ describe("the limit per visitor", () => {
   it("holds when the calls come at once", async () => {
     const visitor = hash();
     const ids = await Promise.all(Array.from({ length: 6 }, () => register(visitor, 3)));
-    expect(ids.filter((id) => id !== null)).toHaveLength(3);
+    expect(ids.filter((id) => id !== null)).toHaveLength(3); // not hidden-from: a count of registrations let in
   });
 });
 

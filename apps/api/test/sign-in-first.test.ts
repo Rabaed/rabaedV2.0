@@ -128,8 +128,8 @@ describe("a caller who isn't signed in", () => {
     try {
       const { caller } = await api.authorizedPerson();
       const { access_token: token } = (await claude(api).connectedBy(caller)).tokens;
-      expect(await refusals({}, { authorization: `Bearer ${token}` })).toEqual([]);
-      expect(await refusals({ [SESSION_COOKIE]: token })).toEqual([]);
+      expect(await refusals({}, { authorization: `Bearer ${token}` })).toEqual([]); // not hidden-from: a list of routes that let the token in, none
+      expect(await refusals({ [SESSION_COOKIE]: token })).toEqual([]); // not hidden-from: a list of routes that let the token in, none
       // It was working all along.
       expect(await resolveClaudeToken(db, token, MCP_URL, new Date())).not.toBeNull();
     } finally {

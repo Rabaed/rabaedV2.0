@@ -34,7 +34,7 @@ describe("a Member allows Claude", () => {
     const opened = await caller.post("/v1/claude-connection/request", { request });
     expect(opened.json()).toEqual({
       member: { fullName: { en: "Test Member", ar: "عضو الاختبار" }, email: member.email },
-      company: { legalName: { en: "Test Constructions", ar: "إنشاءات الاختبار" } },
+      company: { legalName: { en: "Test Constructions", ar: "إنشاءات الاختبار" } }, // not hidden-from: the Member's own Company, on their own Allow page
       confirmation: expect.any(String),
     });
 
@@ -77,7 +77,7 @@ describe("a Member refuses", () => {
     const { request } = await claude(api).ask();
     const back = await answer(caller, request, "refuse");
     expect(back.href).toBe(`${CLAUDE_CALLBACK}?error=access_denied&state=claude-state`);
-    expect(await connectionsOf(id)).toEqual([]);
+    expect(await connectionsOf(id)).toEqual([]); // not hidden-from: a refusal made no connection; read past RLS, and the tests below read one that was made
     refusedWith(await caller.post("/v1/claude-connection/request", { request }), "invalid_claude_request");
   });
 });
@@ -387,8 +387,8 @@ describe("registrations", () => {
     const app = claude(api);
     const statuses = [];
     for (let i = 0; i < 31; i++) statuses.push(...(await Promise.all(Array.from({ length: 10 }, () => app.register()))).map((r) => r.statusCode));
-    expect(statuses.filter((s) => s === 201)).toHaveLength(300);
-    expect(statuses.filter((s) => s === 429)).toHaveLength(10);
+    expect(statuses.filter((s) => s === 201)).toHaveLength(300); // not hidden-from: a count of registrations let in
+    expect(statuses.filter((s) => s === 429)).toHaveLength(10); // not hidden-from: a count of registrations refused
     refusedWith(await app.register(), "too_many_attempts", 429);
     expect((await claude(api).register()).statusCode).toBe(201);
   });
@@ -497,7 +497,7 @@ describe("the api's log", () => {
       for (const path of ["/oauth/register", "/oauth/authorize", "/oauth/token", "/v1/claude-connection/allow"]) expect(log).toContain(path);
       for (const secret of [request, confirmation, code, verifier, "claude-state", ...[tokens, next].flatMap((t) => [t.access_token, t.refresh_token])]) {
         expect(secret.length).toBeGreaterThan(10);
-        expect(log).not.toContain(secret);
+        expect(log).not.toContain(secret); // not hidden-from: secrets kept out of the log; the paths above prove it was written
       }
     } finally {
       await logged.close();
