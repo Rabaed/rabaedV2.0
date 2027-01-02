@@ -15,6 +15,7 @@ import { noFileStore, type FileStore } from "./documents/file-store.ts";
 import { HttpError, notFound, notSignedIn } from "./http-error.ts";
 import { resolveSession, type Principal, type Session } from "./identity/sessions.ts";
 import { loggerOptions } from "./logging.ts";
+import { claudeSignInRoutes } from "./routes/claude-sign-in.ts";
 import { companyRoutes } from "./routes/companies.ts";
 import { documentalRecordRoutes } from "./routes/documental-record.ts";
 import { workingCopyRoutes } from "./routes/working-copy.ts";
@@ -191,6 +192,7 @@ export async function buildApp({
   await app.register(outboxCronRoutes(cron));
   await app.register(sessionRoutes(context));
   await app.register(passwordResetRoutes(context));
+  await app.register(claudeSignInRoutes(context));
   await app.register(companyRoutes(context));
   await app.register(memberRoutes(context));
   await app.register(projectRoutes(context));

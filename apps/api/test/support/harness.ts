@@ -281,8 +281,9 @@ function expectStatus(res: LightMyRequestResponse, status: number, what: string)
 /**
  * `files`: the suite uploads and downloads Documents, through the local file
  * store (FILE_STORE_ENDPOINT; docker-compose.yml locally, ci.yml in CI).
+ * `config` replaces testConfig, for a suite of a feature that is off by default.
  */
-export async function createTestApi(options: { databaseUrl?: string; files?: boolean; mailer?: Mailer } = {}): Promise<TestApi> {
+export async function createTestApi(options: { databaseUrl?: string; files?: boolean; mailer?: Mailer; config?: ApiConfig } = {}): Promise<TestApi> {
   const urls = testDatabaseUrls();
   const db = createDb(options.databaseUrl ?? urls.app);
   // Rabaed Admin's connection, for onboarding only: the customer api has none (ADR 0010).
@@ -309,7 +310,7 @@ export async function createTestApi(options: { databaseUrl?: string; files?: boo
   };
   const mailer: Mailer = options.mailer ?? { send: async (message) => void messages.push(message as MailMessage) };
   // A test's unexpected 500 prints its cause beside the failed assertion.
-  const app = await buildApp({ db, config: testConfig, now, logger: "errors", mailer, ...(files ? { files } : {}) });
+  const app = await buildApp({ db, config: options.config ?? testConfig, now, logger: "errors", mailer, ...(files ? { files } : {}) });
 
   // One Engineer per TestApi does every onboarding.
   let engineerId: string | undefined;
