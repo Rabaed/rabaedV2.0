@@ -202,3 +202,9 @@ Why (RP-560): `20270117` was reserved for RP-525's review fixes only in a commen
 | 20271230 | RP-1315 | 42 | checklist_template_scope (20271229 left to RP-1306's open lane 54) |
 | 20271229 | RP-1306 | 54 | approved_supplier_approvals |
 | 20280101 | RP-1319 | 12 | no_number_file_names_admin_search_verification |
+| 20280102 | RP-1331 | 11 | claude_connection (spec RP-1328: connections, codes and tokens) |
+| 20280103 | RP-1332 | 11 | claude_access_log (spec RP-1328: access log and limits) |
+| 20280104 | RP-1333 | 21 | claude_connection_ends (spec RP-1328) |
+| 20280105 | RP-1334 | 31 | claude_search (spec RP-1328: only if the search needs a migration) |
+| 20280106 | RP-1340 | 21 | claude_connection_admin (spec RP-1328: emergency switch, admin_action kinds) |
+| 20280107 | spec RP-1328 | 11 | Review fixes (RP-1341) |
